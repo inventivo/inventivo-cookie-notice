@@ -1,20 +1,48 @@
-/* global cookie_pop_text */
+/* global Cookies, invcookienoticeoptions */
 jQuery(document).ready(function($) {
     'use strict';
 
-    if (Cookies.get('inv-cookie-pop') != 1) {
-        var layerradius = '';
+    var options = invcookienoticeoptions;
 
-        if (invcookienoticeoptions.alignment == 'fullwidth') {
-            layerradius = 'border-radius: '+invcookienoticeoptions.layerradius+'; web-kit-border-radius: '+invcookienoticeoptions.layerradius+'; -moz-border-radius: '+invcookienoticeoptions.layerradius+'; ';
+    if (Cookies.get('inv-cookie-pop') != 1) {
+        var duration = parseInt(options.cookieduration, 10);
+        var $popup = $('<div class="inv-cookie-pop"></div>');
+        var $text = $('<p class="firstcol"></p>').text(options.domain + ' ' + options.cookietext + ' ');
+        var $button = $('<button type="button" class="button" id="accept-cookie"></button>').text(options.buttontext);
+
+        if (options.privacylinktext) {
+            var link = document.createElement('a');
+            link.className = 'privacy-link';
+            link.href = options.privacylink;
+            link.textContent = options.privacylinktext;
+
+            // The server already filters the link, this is the second barrier.
+            if (/^(https?|mailto|tel):$/.test(link.protocol)) {
+                $text.append(link);
+            }
         }
-        $('body').prepend(
-            '<div class="inv-cookie-pop" style="'+layerradius+'color: '+invcookienoticeoptions.cookietextcolor+'; background: linear-gradient(292deg,'+invcookienoticeoptions.backgroundcolor+' 0%,'+invcookienoticeoptions.backgroundcolor2+' 35%,'+invcookienoticeoptions.backgroundcolor3+' 100%);"><p class="firstcol">'+invcookienoticeoptions.domain+ ' '+invcookienoticeoptions.cookietext+' <a href="'+invcookienoticeoptions.privacylink+'" class="privacy-link">'+invcookienoticeoptions.privacylinktext+'</a></p><p class="secondcol"><span class="button" id="accept-cookie" style="border-radius: '+invcookienoticeoptions.buttonradius+'; -moz-border-radius: '+invcookienoticeoptions.buttonradius+'; -webkit-border-radius: '+invcookienoticeoptions.buttonradius+'; background-color: '+invcookienoticeoptions.buttoncolor+'; color: '+invcookienoticeoptions.buttontextcolor+'">'+invcookienoticeoptions.buttontext+'</span></p></div>'
-        );
-        $('#accept-cookie').on('click', function () {
-            Cookies.set('inv-cookie-pop', '1', { expires: parseInt(invcookienoticeoptions.cookieduration) });
-            $('.inv-cookie-pop').remove();
+
+        $popup.css({
+            color: options.cookietextcolor,
+            background: 'linear-gradient(292deg,' + options.backgroundcolor + ' 0%,' + options.backgroundcolor2 + ' 35%,' + options.backgroundcolor3 + ' 100%)'
         });
-        //Cookies.set('cookie-pop', '1', { expires: 365 });
+
+        if (options.alignment == 'fullwidth') {
+            $popup.css('border-radius', options.layerradius);
+        }
+
+        $button.css({
+            'border-radius': options.buttonradius,
+            'background-color': options.buttoncolor,
+            color: options.buttontextcolor
+        });
+
+        $popup.append($text, $('<p class="secondcol"></p>').append($button));
+        $('body').prepend($popup);
+
+        $button.on('click', function () {
+            Cookies.set('inv-cookie-pop', '1', { expires: duration > 0 ? duration : 365 });
+            $popup.remove();
+        });
     }
 });

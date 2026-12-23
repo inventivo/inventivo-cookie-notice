@@ -3,13 +3,13 @@ Contributors: inventivogermany
 Plugin Name:  Cookie Notice | inventivo
 Plugin URI:   https://www.inventivo.de/webseiten/wordpress-plugins
 Description:  Display a Cookie Notice in a popup
-Version:      1.0.7
+Version:      1.0.8
 Author:       Nils Harder
 Author URI:   https://www.inventivo.de
 Tags: cookie notice, cookie hinweis, cookie popup, inventivo
 Requires at least: 5.0
 Requires PHP: 7.4
-Stable tag: 1.0.7
+Stable tag: 1.0.8
 Text Domain: inventivo-cookie-notice
 Domain Path: /languages
 License:      GPL2
@@ -35,7 +35,7 @@ if ( ! defined( 'ABSPATH' ) ) {
 }
 
 // Version of the plugin
-define('INVENTIVO_COOKIE_NOTICE_CURRENT_VERSION', '1.0.7' );
+define('INVENTIVO_COOKIE_NOTICE_CURRENT_VERSION', '1.0.8' );
 
 class InvCookieSettingsPage
 {
@@ -132,10 +132,10 @@ class InvCookieSettingsPage
 
         //$cssFile = 'inv-cookie-notice-left.css';
 
-        wp_register_style( 'cookie-notice-front-styles', plugins_url('/public/css/inv-cookie-notice.css', __FILE__) );
+        wp_register_style( 'cookie-notice-front-styles', plugins_url('/public/css/inv-cookie-notice.css', __FILE__), array(), INVENTIVO_COOKIE_NOTICE_CURRENT_VERSION );
         wp_enqueue_style( 'cookie-notice-front-styles' );
 
-        wp_register_style( 'cookie-notice-front-styles-alignment', plugins_url('/public/css/'.$cssFile, __FILE__) );
+        wp_register_style( 'cookie-notice-front-styles-alignment', plugins_url('/public/css/'.$cssFile, __FILE__), array(), INVENTIVO_COOKIE_NOTICE_CURRENT_VERSION );
         wp_enqueue_style( 'cookie-notice-front-styles-alignment' );
 
 
@@ -144,30 +144,23 @@ class InvCookieSettingsPage
 
 
         // Register the script
-        wp_register_script( 'cookienotice', plugins_url('/public/js/inv-cookie-notice.js', __FILE__), array('jquery') );
-        // Localize the script with new data
+        wp_register_script( 'cookienotice', plugins_url('/public/js/inv-cookie-notice.js', __FILE__), array('jquery', 'js-cookie'), INVENTIVO_COOKIE_NOTICE_CURRENT_VERSION );
 
+        // Sanitized again on output, because older versions stored values unchecked.
+        // The script inserts all texts as text nodes, never as HTML.
+        $invcookienoticeoptions = self::sanitize_options( $options );
 
-        $invcookienoticeoptions = array(
-            //'domain' => __( 'inventivo.de', 'plugin-domain' ),
-            'domain' => esc_attr($options['domain']),
-            'privacylink' => esc_attr($options['privacylink']),
-            'privacylinktext' => esc_attr($options['privacylinktext']),
-            'cookietext' => esc_attr($options['cookietext']),
-            'cookietextcolor' => esc_attr($options['cookietextcolor']),
-            'buttontext' => esc_attr($options['buttontext']),
-            'buttontextcolor' => esc_attr($options['buttontextcolor']),
-            'buttoncolor' => esc_attr($options['buttoncolor']),
-            'buttonradius' => esc_attr($options['buttonradius']),
-            'layerradius' => esc_attr($options['layerradius']),
-            'backgroundcolor' => esc_attr($options['backgroundcolor']),
-            'backgroundcolor1' => esc_attr($options['backgroundcolor1']),
-            'backgroundcolor2' => esc_attr($options['backgroundcolor2']),
-            'backgroundcolor3' => esc_attr($options['backgroundcolor3']),
-            'alignment' => esc_attr($options['alignment']),
-            'cookieduration' => esc_attr($options['cookieduration']),
+        // Texts may contain entities such as &amp;. They are decoded once here and
+        // encoded safely for the script tag, which wp_localize_script() does not do.
+        foreach ( $invcookienoticeoptions as $key => $value ) {
+            $invcookienoticeoptions[ $key ] = html_entity_decode( $value, ENT_QUOTES | ENT_HTML5, 'UTF-8' );
+        }
+
+        wp_add_inline_script(
+            'cookienotice',
+            'var invcookienoticeoptions = ' . wp_json_encode( $invcookienoticeoptions, JSON_HEX_TAG | JSON_HEX_AMP ) . ';',
+            'before'
         );
-        wp_localize_script( 'cookienotice', 'invcookienoticeoptions', $invcookienoticeoptions );
 
         // Enqueued script with localized data.
         wp_enqueue_script( 'cookienotice' );
@@ -361,55 +354,77 @@ class InvCookieSettingsPage
 
     }
 
+    /**
+     * Accepts a single CSS value such as a color, a length, var() or a gradient.
+     *
+     * The script assigns it to one style property, so it cannot add further
+     * rules. Quotes, backslashes and url() are rejected, so nothing is loaded.
+     */
+    public static function sanitize_css_value( $value, $default )
+    {
+        $value = is_scalar( $value ) ? (string) $value : '';
+        $value = trim( preg_replace( '/\s*(!\s*important)?\s*;?\s*$/i', '', $value ) );
+
+        if ( preg_match( '/^[a-z0-9#.,%()\/\s_*+-]*$/iD', $value ) && ! preg_match( '/(url|src|image|element)\s*\(/i', $value ) ) {
+            return $value;
+        }
+
+        return $default;
+    }
+
+    /**
+     * Sanitizes all known options. Used when saving and again on output.
+     */
+    public static function sanitize_options( $input )
+    {
+        $input     = is_array( $input ) ? $input : array();
+        $defaults  = self::get_default_options();
+        $sanitized = array();
+
+        foreach ( $defaults as $key => $default ) {
+            if ( ! isset( $input[ $key ] ) ) {
+                continue;
+            }
+
+            $value = sanitize_text_field( $input[ $key ] );
+
+            switch ( $key ) {
+                case 'privacylink':
+                    // Keeps relative links, removes protocols such as javascript:.
+                    $value = html_entity_decode( $value, ENT_QUOTES | ENT_HTML5, 'UTF-8' );
+
+                    if ( ! in_array( substr( $value, 0, 1 ), array( '/', '#', '?' ), true ) ) {
+                        $value = wp_kses_bad_protocol( $value, array( 'http', 'https', 'mailto', 'tel' ) );
+                    }
+                    break;
+                case 'alignment':
+                    $value = in_array( $value, array( 'left', 'right', 'fullwidth', 'fullwidthtop' ), true ) ? $value : $default;
+                    break;
+                case 'cookieduration':
+                    $value = (int) $value > 0 ? (string) (int) $value : $default;
+                    break;
+                case 'buttonradius':
+                case 'layerradius':
+                case 'cookietextcolor':
+                case 'buttontextcolor':
+                case 'buttoncolor':
+                case 'backgroundcolor':
+                case 'backgroundcolor1':
+                case 'backgroundcolor2':
+                case 'backgroundcolor3':
+                    $value = self::sanitize_css_value( $value, $default );
+                    break;
+            }
+
+            $sanitized[ $key ] = $value;
+        }
+
+        return $sanitized;
+    }
+
     public function sanitize( $input )
     {
-        $new_input = array();
-        if( isset( $input['domain'] ) )
-            $new_input['domain'] = sanitize_text_field( $input['domain'] );
-
-        if( isset( $input['privacylink'] ) )
-            $new_input['privacylink'] = sanitize_text_field( $input['privacylink'] );
-
-        if( isset( $input['privacylinktext'] ) )
-            $new_input['privacylinktext'] = sanitize_text_field( $input['privacylinktext'] );
-
-        if( isset( $input['cookietext'] ) )
-            $new_input['cookietext'] = sanitize_text_field( $input['cookietext'] );
-
-        if( isset( $input['cookietextcolor'] ) )
-            $new_input['cookietextcolor'] = sanitize_text_field( $input['cookietextcolor'] );
-
-        if( isset( $input['buttontext'] ) )
-            $new_input['buttontext'] = sanitize_text_field( $input['buttontext'] );
-
-        if( isset( $input['buttontextcolor'] ) )
-            $new_input['buttontextcolor'] = sanitize_text_field( $input['buttontextcolor'] );
-
-        if( isset( $input['buttoncolor'] ) )
-            $new_input['buttoncolor'] = sanitize_text_field( $input['buttoncolor'] );
-
-        if( isset( $input['buttonradius'] ) )
-            $new_input['buttonradius'] = sanitize_text_field( $input['buttonradius'] );
-
-        if( isset( $input['layerradius'] ) )
-            $new_input['layerradius'] = sanitize_text_field( $input['layerradius'] );
-
-        if( isset( $input['backgroundcolor'] ) )
-            $new_input['backgroundcolor'] = sanitize_text_field( $input['backgroundcolor'] );
-
-        if( isset( $input['backgroundcolor2'] ) )
-            $new_input['backgroundcolor2'] = sanitize_text_field( $input['backgroundcolor2'] );
-
-        if( isset( $input['backgroundcolor3'] ) )
-            $new_input['backgroundcolor3'] = sanitize_text_field( $input['backgroundcolor3'] );
-
-        if( isset( $input['alignment'] ) )
-            $new_input['alignment'] = sanitize_text_field( $input['alignment'] );
-
-        if( isset( $input['cookieduration'] ) )
-            $new_input['cookieduration'] = sanitize_text_field( $input['cookieduration'] );
-
-        return $new_input;
+        return self::sanitize_options( $input );
     }
 
 
@@ -552,11 +567,11 @@ class InvCookieSettingsPage
     public function admin_notice_get_pro() {
         $user_id = get_current_user_id();
         if ( ! get_user_meta( $user_id, 'inv_notice_dismissed_cookie_notice' ) && ! get_user_meta( $user_id, 'inv_notice_dismissed' ) ) {
-            echo '<div class="notice notice-success is-dismissible">
+            echo '<div class="notice notice-success">
                 <div class="hreflang-x-default-tag-for-wpml-inventivo-wrapper">
                     <div class="hreflang-x-default-tag-for-wpml-inventivo-element">
                         <a href="https://www.inventivo.de/webseiten/wordpress-plugins" target="_blank">
-                            <img src="' . esc_url( plugins_url( 'admin/images/icon-256x256-1.png', __FILE__ ) ) . '" />
+                            <img src="' . esc_url( plugins_url( 'admin/images/icon-256x256-1.png', __FILE__ ) ) . '" alt="inventivo" />
                         </a>
                     </div>
                     <div class="hreflang-x-default-tag-for-wpml-inventivo-element">
@@ -569,7 +584,7 @@ class InvCookieSettingsPage
                             See all our plugins
                             </a>
                             <br /><br />
-                            <a href="' . esc_url( wp_nonce_url( add_query_arg( 'inv-notice-dismissed', '1' ), 'inv_notice_dismiss' ) ) . '" style="color: #AAAAAA;">Dismiss</a>
+                            <a href="' . esc_url( wp_nonce_url( add_query_arg( 'inv-notice-dismissed', '1' ), 'inv_notice_dismiss' ) ) . '">Dismiss</a>
                         </p>
                     </div>
                 </div>
